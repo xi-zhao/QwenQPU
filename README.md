@@ -2,14 +2,15 @@
   <img src="assets/banner-added-layers.gif" alt="QwenQPU — QPU inside a language model" width="100%">
 </p>
 
-[简体中文](README.zh-CN.md) · [Standard-layer implementation](docs/ADDED_LAYERS.md) · [Benchmark](docs/BENCHMARK_ADDED_LAYERS.md) · [Hugging Face](https://huggingface.co/xi-zhao/QwenQPU)
+[简体中文](README.zh-CN.md) · [Standard-layer implementation](docs/ADDED_LAYERS.md) · [Benchmark](docs/BENCHMARK_ADDED_LAYERS.md) · [Hugging Face](https://huggingface.co/xi-zhao/QwenQPU) · [Paper PDF](https://github.com/xi-zhao/OpenQuantum-papers/blob/main/outputs/qwenqpu/paper/main.pdf)
 
-Language models approximate numerical computation; exact answers usually mean
-handing the work to an external tool. QwenQPU puts the exact computation inside
-the checkpoint. Four standard Qwen3.5 layers, with every weight set analytically
-by a compiler, hold a quantum state vector in Gated DeltaNet memory and execute
-the universal H/X/T/CNOT gate set in the forward pass. Qwen reads the task and
-submits the circuit; the added layers return the measurement probabilities.
+# QwenQPU: A Large Language Model with an Internal Quantum Processing Unit
+
+Xi Zhao, Jianhong Lv, Xuejun Zhang, Wenjie Wu, Xiangxu Mu, Jingbo Wang, Ximo Wang, Yunlong Yu
+
+We used **weight-space programming (WSP)** to compile a classical quantum circuit simulator into four standard Qwen3.5 layers. Qwen reads the question and submits a circuit. Over successive forward calls, the four layers store complex amplitudes in Gated DeltaNet memory, apply H, X, T and CNOT gates, and return measurement probabilities. The compiler sets the weights of these layers without gradient training.
+
+**Can we change the answer by editing one amplitude?** In a one-qubit interference experiment, reversing the sign of one stored amplitude before the final Hadamard gate shifted the output probability from **14.64% to 85.36%**, as predicted.
 
 ## Benchmark
 
@@ -17,12 +18,14 @@ submits the circuit; the added layers return the measurement probabilities.
 
 **Qwen: 4/48 (8.3%). QwenQPU: 48/48 (100%).** Exact McNemar p = 1.1×10⁻¹³.
 
+On the same 48 requests, an external Qiskit simulator also solved all 48 with lower latency. The internal register let us compare the full complex state with an independent simulation. Normalized infidelity stayed below `7.1e-12`.
+
 Each task starts from the all-zero state, applies a supplied circuit and asks for
 two measurement-event probabilities. The 48 circuits span 3, 4 and 6 qubits and
 12, 18 and 24 sequential gates. Tasks were selected on physical criteria alone
 and frozen before any model inference. Both arms use the same language weights,
 and every QPU forward prediction is charged to the same 16,384-prediction budget
-as language tokens: the added layers get no extra compute.
+as language tokens.
 
 | Calculation tasks | Qwen | QwenQPU |
 |---|---:|---:|
@@ -90,6 +93,20 @@ fixed-point arithmetic is exact, and runs on a single 80 GB A100 (peak 38.4 GB).
 [Weight manifest](evidence/added-layers/weight-manifest.json).
 
 ## Citing
+
+Paper
+
+```bibtex
+@misc{zhao2026qwenqpu,
+  author = {Xi Zhao and Jianhong Lv and Xuejun Zhang and Wenjie Wu and Xiangxu Mu and Jingbo Wang and Ximo Wang and Yunlong Yu},
+  title  = {{QwenQPU}: A Large Language Model with an Internal Quantum Processing Unit},
+  year   = {2026},
+  note   = {Preprint},
+  url    = {https://github.com/xi-zhao/OpenQuantum-papers/blob/main/outputs/qwenqpu/paper/main.pdf}
+}
+```
+
+Software
 
 ```bibtex
 @software{qwenqpu2026,

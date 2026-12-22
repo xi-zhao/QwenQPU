@@ -2,9 +2,15 @@
   <img src="assets/banner-added-layers.gif" alt="QwenQPU — QPU inside a language model" width="100%">
 </p>
 
-[English](README.md) · [新增层实现](docs/ADDED_LAYERS.md) · [评测方法](docs/BENCHMARK_ADDED_LAYERS.md) · [Hugging Face](https://huggingface.co/xi-zhao/QwenQPU)
+[English](README.md) · [新增层实现](docs/ADDED_LAYERS.md) · [评测方法](docs/BENCHMARK_ADDED_LAYERS.md) · [Hugging Face](https://huggingface.co/xi-zhao/QwenQPU) · [论文 PDF](https://github.com/xi-zhao/OpenQuantum-papers/blob/main/outputs/qwenqpu/paper/main.pdf)
 
-语言模型做数值计算靠近似，要拿到精确结果，通常得把计算交给外部工具。QwenQPU 把精确计算放进了 checkpoint 本身：四个标准 Qwen3.5 层，权重全部由编译器解析给出，用 Gated DeltaNet 存储量子态向量，在正向传播中执行通用门集 H/X/T/CNOT。Qwen 读题并提交线路，新增层返回测量概率。
+# QwenQPU: A Large Language Model with an Internal Quantum Processing Unit
+
+Xi Zhao, Jianhong Lv, Xuejun Zhang, Wenjie Wu, Xiangxu Mu, Jingbo Wang, Ximo Wang, Yunlong Yu
+
+我们用**权重空间编程（WSP）**把经典量子线路模拟器编进了四个标准 Qwen3.5 层。Qwen 读题并提交线路，四层网络在多次前向传播中用 Gated DeltaNet 的循环状态保存复振幅，执行 H、X、T 和 CNOT 门，再读出测量概率。这四层的权重由编译器直接生成，无需梯度训练。
+
+**改一个振幅，能改变模型的答案吗？** 在单比特干涉实验中，我们在最后一个 Hadamard 门之前翻转了一个存储振幅的符号，输出概率随之从 **14.64% 变为 85.36%**，与理论预测一致。
 
 ## Benchmark
 
@@ -12,7 +18,9 @@
 
 **Qwen：4/48（8.3%）。QwenQPU：48/48（100%）。** 精确 McNemar 检验 p = 1.1×10⁻¹³。
 
-每道题从全零态出发，执行题目给定的线路，计算两个测量事件的概率。48 条线路覆盖 3、4、6 比特，以及 12、18、24 个顺序门。题目只按物理性质筛选，并在任何模型推理之前冻结。两组使用相同的语言权重；QPU 的每一次前向预测都和语言 token 计入同一个 16,384 次预算，新增层没有额外算力。
+同一组请求交给外部 Qiskit 模拟器也全部通过，且耗时更短。我们还从模型内部读出了完整复态，与独立模拟结果逐一比较，归一化不保真度均低于 `7.1e-12`。
+
+每道题从全零态出发，执行题目给定的线路，计算两个测量事件的概率。48 条线路覆盖 3、4、6 比特，以及 12、18、24 个顺序门。题目只按物理性质筛选，并在任何模型推理之前冻结。两组使用相同的语言权重；QPU 的每一次前向预测都和语言 token 计入同一个 16,384 次预测预算。
 
 | 计算任务 | Qwen | QwenQPU |
 |---|---:|---:|
@@ -53,6 +61,20 @@ python research/standard_layers/demo_repaired_full_model.py \
 构造器生成 1.42 GB QPU 权重，无需训练，也无需下载。组装时从本地目录读取固定版本的 Qwenputer checkpoint（[运行说明](docs/ADDED_LAYERS.md#build-and-run)）。完整模型保持 FP32，使定点运算精确；单张 80 GB A100 即可运行（峰值 38.4 GB）。[权重清单](evidence/added-layers/weight-manifest.json)。
 
 ## 引用
+
+论文
+
+```bibtex
+@misc{zhao2026qwenqpu,
+  author = {Xi Zhao and Jianhong Lv and Xuejun Zhang and Wenjie Wu and Xiangxu Mu and Jingbo Wang and Ximo Wang and Yunlong Yu},
+  title  = {{QwenQPU}: A Large Language Model with an Internal Quantum Processing Unit},
+  year   = {2026},
+  note   = {Preprint},
+  url    = {https://github.com/xi-zhao/OpenQuantum-papers/blob/main/outputs/qwenqpu/paper/main.pdf}
+}
+```
+
+软件
 
 ```bibtex
 @software{qwenqpu2026,
