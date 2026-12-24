@@ -2,7 +2,7 @@
   <img src="assets/banner-added-layers.gif" alt="QwenQPU — QPU inside a language model" width="100%">
 </p>
 
-[简体中文](README.zh-CN.md) · [Standard-layer implementation](docs/ADDED_LAYERS.md) · [Benchmark](docs/BENCHMARK_ADDED_LAYERS.md) · [Hugging Face](https://huggingface.co/xi-zhao/QwenQPU) · [Paper PDF](https://github.com/xi-zhao/OpenQuantum-papers/blob/main/outputs/qwenqpu/paper/main.pdf)
+[简体中文](README.zh-CN.md) · [Standard-layer implementation](docs/ADDED_LAYERS.md) · [Benchmark](docs/BENCHMARK_ADDED_LAYERS.md) · [Hugging Face](https://huggingface.co/xi-zhao/QwenQPU) · [Paper PDF](QwenQPU.pdf) · [LaTeX source](paper/)
 
 # QwenQPU: A Large Language Model with an Internal Quantum Processing Unit
 

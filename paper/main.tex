@@ -1,0 +1,782 @@
+\documentclass{article}
+\usepackage{microtype,graphicx,booktabs,hyperref}
+\newcommand{\theHalgorithm}{\arabic{algorithm}}
+\usepackage[preprint]{icml2027}
+\usepackage{amsmath,amssymb,array,tabularx,float}
+\newcommand{\ket}[1]{\lvert #1\rangle}
+\newcommand{\HTH}{H--T--H}
+\icmltitlerunning{QwenQPU: A Large Language Model with an Internal Quantum Processing Unit}
+\begin{document}
+\renewcommand{\today}{December 24, 2026}
+\twocolumn[
+\icmltitle{QwenQPU: A Large Language Model with an Internal Quantum Processing Unit}
+\icmlsetsymbol{equal}{*}
+\begin{icmlauthorlist}
+\icmlauthor{Xi Zhao}{equal,ustc,baqis}
+\icmlauthor{Jianhong Lv}{equal,zhipu}
+\icmlauthor{Xuejun Zhang}{equal,pilot,guozhi}
+\icmlauthor{Qisen Wu}{omini}\\
+\icmlauthor{Xiangxu Mu}{pku}
+\icmlauthor{Jingbo Wang}{baqis}
+\icmlauthor{Ximo Wang}{sxu,extreme,skl}
+\icmlauthor{Yunlong Yu}{thu}
+\end{icmlauthorlist}
+\icmlaffiliation{ustc}{CAS Key Laboratory of Quantum Information, University of Science and Technology of China, Hefei, China}
+\icmlaffiliation{zhipu}{Zhipu AI, Beijing, China}
+\icmlaffiliation{pilot}{National Pilot Testing Base for Artificial Intelligence Application (Education Sector -- Basic Education), China}
+\icmlaffiliation{guozhi}{Beijing Guozhi Chuangke Education Technology Co., Ltd., Beijing, China}
+\icmlaffiliation{omini}{OminiCompute Lab, Beijing, China}
+\icmlaffiliation{pku}{School of Physics, Peking University, Beijing 100871, China}
+\icmlaffiliation{baqis}{Beijing Academy of Quantum Information Sciences, Beijing, China}
+\icmlaffiliation{sxu}{College of Physics and Electronic Engineering, Shanxi University, Taiyuan 030006, China}
+\icmlaffiliation{extreme}{Collaborative Innovation Center of Extreme Optics, Shanxi University, Taiyuan 030006, China}
+\icmlaffiliation{skl}{State Key Laboratory of Quantum Optics Technologies and Devices, Shanxi University, Taiyuan 030006, China}
+\icmlaffiliation{thu}{State Key Laboratory of Low Dimensional Quantum Physics, Department of Physics, Tsinghua University, Beijing, China}
+
+\makeatletter
+\expandafter\gdef\csname icmlcorrespondingauthor@text\endcsname{Yunlong Yu}
+\makeatother
+
+\icmlkeywords{Weight-space programming, quantum circuit simulation, language models}
+\vskip 0.3in
+]
+\printAffiliationsAndNotice{\icmlEqualContribution}
+\begin{abstract}
+We used weight-space programming to build QwenQPU, a language model with a classical quantum circuit simulator encoded in the weights of four standard Qwen layers. Without gradient training, these layers store complex amplitudes in recurrent memory, apply gates and compute event probabilities over successive forward calls. On 48 supplied circuits, the same checkpoint solved 4 tasks with access to the simulator disabled and all 48 with access enabled, at an absolute tolerance of $5\times10^{-5}$ for both requested probabilities. Qiskit also solved all 48 matched requests with lower latency. The compiler specifies where each amplitude resides, allowing us to verify the stored states to a normalized infidelity below $7.1\times10^{-12}$. In a separate one-qubit experiment, reversing the sign of one stored amplitude shifted the output probability from 14.64\% to 85.36\%, as predicted.
+\end{abstract}
+\section{Introduction}
+In weight-space programming (WSP), a program writes neural network parameters directly~\cite{takehiwsp,weightcode}. Recent quantum applications use a language model to write the rotation angles of a variational circuit~\cite{kundu,farias}. We use WSP to compile the simulator itself into the language model. The resulting weights can execute different circuits supplied at inference time.
+
+A phase gate illustrates what the simulator must remember. Applied to a qubit in an equal superposition, the gate changes the relative phase of the two amplitudes but leaves both computational-basis probabilities unchanged. A subsequent Hadamard recombines the amplitudes and makes the phase shift observable. If we know where the model stores those amplitudes, we can read them before interference and predict how changing one will affect the measurement.
+
+With the assistance of GPT Astra, we wrote a compiler to build \textbf{QwenQPU}. The compiler assigns each complex amplitude two addresses in recurrent memory and maps gate matrices to operations on those addresses. Four standard Qwen layers implement this instruction set. The pretrained language layers translate a written circuit and its measurement conditions into a structured request. The assembled model executes that request over repeated forward calls.
+
+On 41 of the 44 additional tasks solved with QPU access, the baseline had already returned two numerical answers. Most of the improvement thus came from correcting numerical errors. To check the underlying computation, we compared every stored amplitude with an independent simulation. We then tested whether the model used the stored phase by altering one amplitude before interference and measuring the change in the answer.
+
+\section{Weight-Space Programming of QwenQPU}
+\label{sec:model}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=.96\linewidth]{figures/figure1.pdf}
+\caption{\textbf{The order of the layers and the order of the computation.}
+\textbf{a}, The compiler writes a four-layer numerical prefix (purple) ahead of the inherited language layers (blue). \textbf{b}, The model first generates a structured request. The host then feeds instructions and returned digits through the same checkpoint, where the prefix updates the register and computes the probabilities.}
+\label{fig:1}
+\end{figure*}
+
+\subsection{Compiling an Instruction Set into Four Layers}
+The weight program determines which entries of the recurrent state to read, what arithmetic to perform and where to write the result. The compiler encodes addresses in token embeddings and arithmetic in feedforward projections. The sequence of gates enters as data at inference time (Figure~\ref{fig:1}).
+
+Earlier work showed how to express programs in Transformer operations and compile them into model parameters~\cite{ref5,ref7,ref6}. Qwenputer implements a RISC-V processor in eleven Qwen layers~\cite{ref8}. QwenPU adds vector instructions~\cite{qwenpu}, and Sah compiles arithmetic and Boolean circuits into pretrained networks~\cite{sah2026}. In QwenQPU, each instruction names a gate and its wires. The compiler precomputes the corresponding pairs of amplitude addresses, so the same small set of arithmetic operations implements every gate in the instruction set.
+
+\subsection{Language and Numerical Execution}
+We retain the 32 pretrained Qwen3.5-4B language layers from a fixed Qwenputer checkpoint~\cite{ref8,ref21} and replace its CPU prefix with the four QPU layers. In the standard path, every forward call traverses all 36 layers (Figure~\ref{fig:1}). The language stage outputs a gate list and two measurement events. The host parses this request, loads the instructions, constructs event masks and schedules forward calls. During gate execution, the host feeds the selected output token back to the model. A token can carry a numerical digit or specify the next operation.
+
+Tool-using language models typically pass such requests to a separate program~\cite{ref1,ref2,ref3,ref4}. Here the QPU computes the event probabilities within the checkpoint. For normalization, the host packs the event and total masses into input embeddings and feeds back the high digit of the result. The network computes the product. The host checks the total mass, decodes the two outputs and returns them directly. Appendix~\ref{app:construction} specifies the role of each layer.
+
+\subsection{Compilation of a Phase Gate}
+\label{sec:construction-example}
+
+The compiler assigns each basis index $j$ two logical addresses, $2j$ for the real part of its amplitude and $2j+1$ for the imaginary part. Wire zero corresponds to the least significant bit. For target wire $q$, the compiler pairs indices that differ only in bit $q$. A Hadamard maps paired amplitudes $(u,v)$ to $((u+v)/\sqrt{2},(u-v)/\sqrt{2})$. An X swaps their source addresses, and a CNOT makes that swap conditional on the control bit. Each gate reads from one buffer and writes into the other, keeping its inputs intact until the update is complete.
+
+The $T$ gate leaves the target-zero branch unchanged and multiplies the other branch by $e^{i\pi/4}$. For a selected amplitude $a+ib$, this complex multiplication reduces to two real operations,
+\begin{equation}
+ a' = h(a-b),\qquad b'=h(a+b),\qquad h=1/\sqrt{2}.
+ \label{eq:t}
+\end{equation}
+The compiler encodes the coefficients $(h,-h)$ and $(h,h)$ in the first layer's SwiGLU projections~\cite{ref23}. For $j=1$ and $q=0$, the control embeddings select rows 2 and 3 for both operations. The scaled difference becomes the new real part and the scaled sum the new imaginary part (Figure~\ref{fig:2}).
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=.96\linewidth]{figures/figure2.pdf}
+\caption{\textbf{One $T$ instruction in the evaluated register.} For target wire 0, basis state $000001$ has logical component addresses 2 and 3, which map to physical cells 130 and 131 in source bank 1. The two operations in Eq.~\eqref{eq:t} write to rows 2 and 3 of bank 0. Arrows show data flow across multiple model calls.}
+\label{fig:2}
+\end{figure*}
+
+Gated DeltaNet stores the digits of each component in recurrent state. A keyed update can modify one row while leaving the others intact~\cite{ref9,ref10,ref11,ref12,ref13}. The model encodes each real output in Figure~\ref{fig:2} as a high and a low digit in radix 4096. The host feeds the digit tokens back to the model to complete the write. At measurement, the same four layers square the components, sum the resulting masses over states satisfying the requested bit conditions and apply a normalization correction.
+
+For example, take $a=0.5$ and $b=0.25$. With the stored FP32 coefficient $h=0.7071067690849304$, the two results before encoding are 0.1767766923 and 0.5303300768. The radix rule in Appendix~\ref{app:construction} gives digit pairs $(1205,79)$ and $(1567,238)$, which decode to 0.1767766476 and 0.5303301811.
+
+For the equal superposition produced by applying H to $\ket{0}$, Eq.~\eqref{eq:t} predicts a relative phase advance of $\pi/4$ with no change in either population. We test this prediction directly in Section~\ref{sec:intervene}.
+
+\section{Circuit Evaluation with QwenQPU}
+\label{sec:bench}
+\subsection{Effect of Enabling the Programmed Layers}
+\label{sec:access-results}
+
+We evaluated the same checkpoint with and without QPU access on 48 supplied circuits. The 36 non-Clifford circuits contained T gates. Twelve Clifford circuits served as controls. Each prompt lists the gates in order and specifies two events. Event A fixes one bit and event B fixes two. A correct answer requires both probabilities within $5\times10^{-5}$ of the reference. We also check the events and ideal final state of every submitted circuit (Appendix~\ref{app:tests}).
+
+In the Qwen baseline, we disabled the numerical entry point and asked the language component to report both probabilities directly. With access enabled, the model submitted a structured request to the QPU. Both conditions shared a generation seed per task and a ceiling of 16,384 predictions, counting every numerical forward call. Enabling the QPU raised success from 4/48 to 48/48. Of the 44 unsuccessful baseline responses, 41 gave incorrect numbers, two gave conflicting answers and one omitted the required probabilities.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=.93\linewidth]{figures/figure3.pdf}
+\caption{\textbf{Circuit accuracy with and without QPU access.}
+\textbf{a}, Success counts and Wilson 95\% intervals for 36 non-Clifford tasks and 12 Clifford controls. \textbf{b}, Larger absolute error of the two events per task. All 48 QPU outputs and 45 usable direct answers are plotted with vertical jitter on a symmetric-log axis (linear below $10^{-12}$). The dashed line marks the tolerance. \textbf{c}, Each column pairs two runs. All three unusable direct answers remain in the denominator.}
+\label{fig:3}
+\end{figure*}
+
+With the same cap, total predictions were 551,127 with access and 238,639 without (Appendix~\ref{app:cost}). All 44 discordant pairs favored QwenQPU, a gain of 91.67 percentage points (conservative 95\% interval 69.50--98.12). On the primary set of non-Clifford circuits, success rose from 2/36 to 36/36.
+
+To separate numerical accuracy from answer format~\cite{ding2026}, we compared the 45 tasks for which both conditions returned two usable probabilities (Figure~\ref{fig:3}b). This analysis was post hoc. For each task, we took the larger absolute error of the two probabilities. Its median fell from $0.35355$ to $2.38\times10^{-7}$, and success rose from 4/45 to 45/45. Among the 41 baseline errors exceeding the tolerance, the smallest was 0.0732. Table~\ref{tab:tolerance} reports results at other tolerances across all 48 tasks.
+
+\subsection{Matched Execution with an External Simulator}
+\label{sec:matched-results}
+In a separate run, the model generated one new request per task. We sent each request to both the internal QPU and Qiskit Statevector~\cite{ref26}, alternating which ran first. All 48 requests matched the specified gates and events exactly, so every internal run tested the QPU on a correct input. Both backends passed all 48 tasks. Median time from the start of language generation to the return of both probabilities was 10.44\,s with Qiskit and 612.83\,s with QwenQPU. The external simulator thus matched the accuracy in Figure~\ref{fig:3}. Circuit execution accounted for most of the latency difference (Appendix~\ref{app:cost}).
+
+\subsection{Accuracy of the Stored Quantum State}
+\label{sec:state-results}
+Checking the submitted circuit establishes whether the model requested the right calculation. To test whether the QPU evolved the requested state accurately, we decoded all 64 complex amplitudes from its register after each matched execution and compared them against an independent complex128 reference (Figure~\ref{fig:matched-state}). The maximum normalized infidelity ($1-F$) was $7.09\times10^{-12}$. The largest amplitude error after global-phase alignment was $1.764\times10^{-6}$, and the maximum absolute drift of the squared norm was $4.875\times10^{-6}$.
+
+Separately, we compared each emitted probability with the value reconstructed from the normalized cache. The largest discrepancy was $1.451\times10^{-5}$. Against the independent event reference, the largest error in the emitted probability was $1.421\times10^{-5}$. The first comparison measures how closely the digit readout reproduces the probabilities encoded in the register (Appendix~\ref{app:construction}).
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=.96\linewidth]{figures/post-hoc-observables.pdf}
+\caption{\textbf{A measurement can conceal a difference that the register preserves.}
+\textbf{a,b}, Relative phase and normalized probability reconstructed from the full checkpoint at successive gates. \textbf{c}, Common ideal distribution of the two 12-gate circuits. \textbf{d}, Probabilities of a new measurement computed offline from their saved model states. Panel d and the intervention in Table~\ref{tab:intervention} both give 85.36\% for different circuits.}
+\label{fig:later-observables}
+\end{figure*}
+
+\subsection{Execution in an Isolated Process}
+\label{sec:isolated-results}
+We repeated the 48 written tasks in a fresh process. The worker received prompt tokens and generation seeds. It had access to the model runtime and instruction driver. Ten quantum packages were unavailable, and outbound connections were blocked. We sealed the generated requests and answers before scoring them in a separate process.
+
+All 48 requests reproduced the supplied circuits and events, and all 96 probabilities passed with a maximum absolute error of $1.42\times10^{-5}$. An independent calculation in exact gate arithmetic confirmed every pass decision, agreeing with the original scorer's event errors to within $1.3\times10^{-15}$. Median wall time in this run was 519.64\,s. Only the paired study in Section~\ref{sec:matched-results} compares backend latencies.
+
+\subsection{Recompilation at Three Register Capacities}
+\label{sec:capacity-results}
+Every task above ran on the same checkpoint. To test the compiler separately, we built QPU modules with two-, four- and six-qubit registers. Each module ran 12 circuits covering interference, a GHZ state, CNOT direction and random sequences of 8, 24 or 64 gates. Keeping the gate family, digit precision and bank layout fixed, we regenerated the address and control parameters for each capacity.
+
+All 36 tests (Table~\ref{tab:capacity}) met the state criteria across 927 snapshots covering initialization and every gate. A second implementation accumulated contributions into destination amplitudes and recovered the stored diagnostic metrics within $10^{-12}$. A separate check of the logical address rules passed 6,976 real and imaginary basis tests (Appendix~\ref{app:extended}).
+
+\begin{table*}[t]
+\centering
+\small
+\caption{\textbf{State accuracy at each compiled register size.} Each row includes 12 tests. The last column reports the maximum over all recorded gate steps. Metrics are defined in Appendix~\ref{app:tests}.}
+\label{tab:capacity}
+\begin{tabular}{@{}crrr@{}}
+\toprule
+Capacity & Min. final $F$ & Max. final $\Delta_N$ & Max. per-gate $\epsilon_\infty$ \\
+\midrule
+2 & 0.999999999991091 & $5.241\times10^{-6}$ & $3.264\times10^{-6}$ \\
+4 & 0.999999999992828 & $1.758\times10^{-6}$ & $1.369\times10^{-6}$ \\
+6 & 0.999999999965348 & $4.831\times10^{-6}$ & $2.198\times10^{-6}$ \\
+\bottomrule
+\end{tabular}
+\end{table*}
+
+All three registers use the same arithmetic. A gate with a new action would require new coefficients and dispatch logic. A change in precision would affect digit ranges, scaling and readout. The register still stores $2^n$ complex amplitudes for $n$ qubits.
+
+\section{Interference in the Programmed Register}
+\label{sec:intervene}
+
+\subsection{Prediction from the Compiled Gate Rule}
+Consider \HTH{} applied to $\ket{0}$. Immediately after T, the amplitudes $(\psi_0,\psi_1)$ have relative phase $\phi=\arg(\psi_1\psi_0^*)$. After the final Hadamard, the amplitude for outcome 1 is proportional to their difference. For an equal superposition, the probability of this outcome is
+\begin{equation}
+ p_1(\phi)=\frac{|1-e^{i\phi}|^2}{4}=\frac{1-\cos\phi}{2}.
+ \label{eq:interference}
+\end{equation}
+Negating the real and imaginary parts of $\psi_1$ adds $\pi$ to $\phi$ without changing either amplitude's magnitude. For the phase $\pi/4$ written by $T$, the predicted outputs are $(2-\sqrt{2})/4$ and $(2+\sqrt{2})/4$~\cite{nielsenchuang}, differing by $1/\sqrt{2}$.
+
+\subsection{Three Continuations of the Same Cache}
+We ran H and T on a separately compiled one-qubit register with the same inherited language weights. We then made three copies of the model cache. We left one untouched. In a second copy we wrote the original amplitude back to the register to control for the write itself. In the third we rotated the $\ket{1}$ amplitude by $\pi$ at its real and imaginary addresses. All three runs resumed with the same native H instruction and probability readout, using the selective execution path described in Section~\ref{sec:cost-results}.
+
+\begin{table*}[t]
+\centering
+\small
+\renewcommand{\arraystretch}{1.16}
+\caption{\textbf{One cached state, three continuations.} The first three columns describe the intervention and its ideal effects before the final H. The last two compare the analytic prediction with the model's native output after H. The second row controls for the write operation.}
+\label{tab:intervention}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lcccc@{}}
+\toprule
+ & \multicolumn{2}{c}{Before final H} & \multicolumn{2}{c}{After final H, $P(1)$} \\
+\cmidrule(lr){2-3}\cmidrule(lr){4-5}
+Cache operation & Phase & $P(1)$ & Predicted & Observed\\
+\midrule
+Continue untouched & $\pi/4$ & $1/2$ & 0.14644661 & 0.14644670\\
+Write back the same value & $\pi/4$ & $1/2$ & 0.14644661 & 0.14644670\\
+Negate $\psi_1$ & $-3\pi/4$ & $1/2$ & 0.85355339 & 0.85355330\\
+\bottomrule
+\end{tabular*}
+\end{table*}
+
+The two controls gave identical probabilities. Flipping the sign raised the probability by 70.71 percentage points (Table~\ref{tab:intervention}). All three outputs agreed with the analytic predictions to within $10^{-7}$. The final gate thus responded to a change in the stored phase even though the edit left both populations unchanged.
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=.97\linewidth]{figures/language-phase-supervision.pdf}
+\caption{\textbf{Supervision and transfer to new instructions.} \textbf{a}, Mean absolute angular error on 16 new-angle instructions with familiar wording. Lines show medians over five initializations, and bands span the full range for phase and sampled final-Z supervision. \textbf{b}, Median and full range at update 120 for three groups of 16 held-out instructions. The two-basis condition splits 64 simulated shots between X and Y before the final H.}
+\label{fig:phase-training}
+\end{figure*}
+
+\subsection{Reading the Phase in the Full Checkpoint}
+We also traced \HTH{} on wire 0 of the full benchmark checkpoint without editing the cache. The T gate advanced the relative phase by $\pi/4$ to the precision shown in Figure~\ref{fig:later-observables}a, while the normalized probability reconstructed from the register shifted by only $3.4\times10^{-8}$, from $0.500000000$ to $0.499999966$. After the final H, the cache gave $0.146446609$ and the native readout returned $0.146446466$ (Figure~\ref{fig:later-observables}a,b).
+
+\subsection{Phase-Sensitive Observables from Saved Amplitudes}
+\label{sec:later-observables}
+
+Two three-qubit circuits in the 48-task study assign exactly the same ideal probability to each of the eight bit strings. Their states nevertheless give different probabilities for the $+1$ outcome of $X_1Y_2$, a measurement specified after both runs. We selected this pair post hoc. Among circuits of equal width and gate count with identical basis distributions, we chose the pair with the largest separation on any tested observable.
+
+The exact probabilities are $p_A=1/4$ and $p_B=1/2+\sqrt{2}/4$. From the saved states we obtained $0.250000115$ and $0.853553199$, respectively. Any estimator given only the common computational-basis distribution and the new observable must return the same prediction $r$ in both cases. Consequently,
+\begin{equation}
+ \max_{j\in\{A,B\}}|r-p_j|\geq\frac{|p_B-p_A|}{2}
+ =\frac{1+\sqrt{2}}{8}\simeq 0.30178 .
+ \label{eq:later-observable-bound}
+\end{equation}
+Even exact basis probabilities leave this ambiguity~\cite{ref31}. The bound assumes that the estimator has no circuit identifier or saved amplitudes and cannot rerun the circuit. A simulator that exports its state preserves the information needed for the measurement.
+
+For each of the 48 saved states, we evaluated \emph{every} one- and two-wire Pauli product containing X or Y on the active wires. All 3,488 probabilities agreed with the reference within $5\times10^{-5}$. This included all 430 cases in which the reference probability differed from one half by more than that tolerance. The largest absolute error was $1.46\times10^{-6}$. The external simulator also passed every check when we retained its full state. We computed these probabilities offline without further language generation (Appendix~\ref{app:extended}).
+
+\section{Learning a Signed Rotation from the Register}
+\label{sec:phase-training}
+
+\subsection{Supervision by the Signed Phase}
+The final H distinguishes $\phi$ from $\phi+\pi$ in Table~\ref{tab:intervention}. Can the same readout distinguish a positive rotation from a negative one? For H--$P(\theta)$--H with $P(\theta)=\operatorname{diag}(1,e^{i\theta})$, Eq.~\eqref{eq:interference} gives identical probabilities for $\theta$ and $-\theta$. The intermediate state retains $\sin\theta$, which changes sign. We tested whether supervising that phase helps an adapter recover signed angles from written instructions.
+
+We trained a 2,561-parameter linear adapter to predict a signed angle from the last-token features of the frozen language layers. A continuous interface rotated the amplitude prepared by H and passed its encoded components through the original first-layer Gated DeltaNet writer of the one-qubit QPU. To differentiate through the write, we kept the high digit discrete and allowed the low digit to vary continuously. Both the pretrained layers and the numerical weights remained fixed. We tested the native discrete instruction loop separately in the continuation trials (Appendix~\ref{app:learning}).
+
+\subsection{Generalization to New Angles and Phrasings}
+For each of five initializations, we trained the adapter on 16 instructions and evaluated it on three sets of 16 held-out instructions. All four supervision conditions shared the same prompts, initial heads and optimizer steps. Phase supervision used the exact sine and cosine of the target angle. For the sampling conditions we drew new outcomes at each update.
+
+For new angles in familiar templates, direct phase supervision reduced the median angular error from $55.39^\circ$ to $21.05^\circ$ in 120 updates. The corresponding errors were $61.03^\circ$ with a 64-shot estimate of the final probability, $60.09^\circ$ with its exact value and $45.08^\circ$ with samples from two bases. All five phase-trained heads recovered the sign on all 16 instructions. Median absolute error in the final probability itself was 0.143 for phase and 0.131 for sampled final-Z supervision.
+
+For familiar angles in new wording, phase supervision gave a larger angular error than sampled final-Z supervision ($55.37^\circ$ versus $47.06^\circ$). When both the angle and the wording changed, the errors were $50.94^\circ$ and $55.80^\circ$, respectively. Under matched supervision, a differentiable external simulator reproduced the final angular errors within $0.005^\circ$. This comparison tests gradient propagation through a continuous write. It does not isolate how much of the improvement comes from identifying the sign alone.
+
+\section{Execution Cost and Selective Evaluation}
+\label{sec:cost-results}
+
+\subsection{Cost per Gate and per Forward Call}
+The numerical prefix visits every amplitude for each gate. In the six-qubit, two-event protocol, initialization and each gate require 256 arithmetic and 256 digit-feedback predictions. Control uses $2G+3$ predictions and readout uses 1,548. For a circuit with $G$ gates, the number of numerical forward calls is
+\begin{equation}
+ N_{\mathrm{QPU}}(G)=2{,}063+514G .
+ \label{eq:cost}
+\end{equation}
+All 48 matched executions followed this count. On the standard path each prediction also runs the 32 inherited language layers. We timed the 3,605 numerical forward calls in the \HTH{} trace. Of the 157.51\,s recorded on the CUDA stream, the language layers accounted for 123.59\,s (78.46\%), the QPU layers for 16.96\,s (10.76\%) and other forward operations for 16.97\,s (10.77\%).
+
+\subsection{Selective Execution After Language Decoding}
+Once the request is complete, a selective path routes the output of the four QPU layers directly to the final normalization and vocabulary head for numerical tokens. Language decoding still uses all 36 layers. We compared both paths on an Intel Xeon Gold 6330N CPU with 12 threads, separately from the GPU profile.
+
+Both paths produced the same 71 language tokens in the original checkpoint. Their numerical traces agreed at all 3,605 calls in that checkpoint and all 133 calls in the one-qubit model. Within each model, the paths gave identical probabilities and identical values for every component of the final state. Normalized infidelity was $6.71\times10^{-14}$ in both models. For the original checkpoint, end-to-end time fell from 1,474.86 to 339.62\,s on this request (Table~\ref{tab:selective}). Selective execution reduces the cost of each call. The digit feedback protocol still determines how many calls a gate requires.
+
+\section{Discussion}
+\label{sec:discussion}
+
+\subsection{Programming a Scientific Operation into a Pretrained Model}
+What a weight program encodes depends on where it enters a quantum calculation. It can supply the rotation angles of a variational circuit~\cite{kundu,farias}. In a neural representation of a wavefunction, the network assigns an amplitude to each input configuration~\cite{ref20,gaoduan}. Some quantum gates admit direct updates of that representation~\cite{jonsson}, and a recent report describes editing the weights of a neural quantum state to change the lattice size~\cite{gauthier}. In QwenQPU, the weights encode the rules for updating a register. The amplitudes evolve in recurrent memory, so changing the circuit requires only a new sequence of instructions.
+
+The compiler's address map lets us ask how the model arrived at a probability. An accurate answer could reflect a shortcut specific to the two requested events. Reading the full register checks whether the model also evolved the rest of the state correctly. Even agreement on every amplitude leaves open whether the final gate uses the stored values. We therefore changed one amplitude while holding the instructions fixed (Table~\ref{tab:intervention}). The resulting change in the answer identifies a mechanism in the numerical layers. How the language layers interpret the prompt remains a separate question.
+
+\subsection{Scope of the Performance Comparison}
+The increase from 4 to 48 correct answers measures the effect of giving the model access to the programmed computation through a structured interface. An external simulator solved the same tasks and, when it retained the state, answered the same follow-up queries. In QwenQPU, the arithmetic resides in the model weights and the state in the model cache. The isolated worker could thus execute circuits with the model runtime and instruction driver even when the tested simulation packages were unavailable. For applications that require low latency, dedicated simulators remain the practical choice~\cite{ref18,ref19,ref26}. In our paired comparison, Qiskit was substantially faster.
+
+Storage for a dense state vector grows exponentially with the number of qubits. Stabilizer methods and tensor networks can reduce this cost for circuits with suitable structure~\cite{ref16,ref15,ref17}. For QwenQPU, selective execution reduces the cost per forward call at fixed register size. A related choice of execution path appears in LM$^2$ for character generation~\cite{lm2}. We measured the end-to-end speedup for one request on a CPU.
+
+\subsection{Learning Around a Fixed Computation}
+Earlier work trained the connections to a fixed calculator~\cite{micromachines}. In QwenQPU the register also provides a site for supervision. In the rotation task, the exact final probability loses the sign of the angle. A phase label preserves the sign, as do the expectation values in two complementary bases. A differentiable external simulator can provide the same information~\cite{pennylane}. The reduction in angular error depended on familiar wording. In other programmed modules, phrasing can affect which module the model selects~\cite{writeit}. Here the adapter always writes to the same register and must infer the angle from frozen language features.
+
+\section{Conclusion}
+
+We used weight-space programming to construct QwenQPU, a language model in which four Qwen layers evolve a complex state vector and compute measurement probabilities. Enabling this computation raised task success from 4/48 to 48/48. The program that encodes a gate also specifies where its operands reside in recurrent memory. This correspondence let us verify the full state and predict how editing a single amplitude would change the model's answer.
+
+\section*{Impact Statement}
+QwenQPU demonstrates how a language model can carry out an inspectable scientific computation. Access to intermediate amplitudes can help users distinguish errors in interpreting a request from errors in numerical execution. The model simulates quantum circuits on classical hardware. Its results give no evidence of quantum speedup. Applying this approach to larger systems would require accounting for exponential memory growth and the energy cost of repeated forward calls. Scientific use also requires checking that the model has interpreted the intended circuit correctly.
+
+\section*{AI Disclosure Statement}
+We used GPT Astra to help write the compiler that constructs the QPU weights. ChatGPT and Codex assisted with experimental design, code generation and debugging, literature searches, data analysis, figure preparation, drafting, translation and revision. Gemini Neon assisted with English editing. We tested the compiled operations against independent state-vector calculations, checked sealed answers with exact arithmetic and compared the predicted and observed effects of a register intervention. These checks are described in Sections~\ref{sec:bench} and~\ref{sec:intervene}. The authors take responsibility for the paper and its supporting materials.
+
+\bibliography{references}
+\bibliographystyle{icml2027}
+\clearpage
+\appendix
+\onecolumn
+\renewcommand{\thetable}{\thesection\arabic{table}}
+\renewcommand{\theHtable}{apx.\thesection.\arabic{table}}
+\setcounter{table}{0}
+\section{How the Weight Program Constructs the QPU}
+\label{app:construction}
+\subsection{Checkpoint Layout and Gate Semantics}
+
+We assemble the model with the standard \texttt{Qwen3\_5ForCausalLM} class. Within a 4,096-dimensional residual stream, the first 2,560 coordinates carry the language component and the next 1,024 carry the QPU component. The assembly code expands the projections and rescales the normalization layers to accommodate this layout. Including zero padding, the assembled model stores 9,167,926,528 parameters (36,671,706,112 bytes in FP32). Appendix~\ref{app:reproduce} lists the upstream revision and the checksums of the prefix files.
+
+For an $n$-qubit register and a sequence of $G$ gates drawn from H, X, T and CNOT~\cite{ref14}, the target state and the probability of an event $e$ are
+\begin{equation}
+ \ket{\psi_G}=U_G\cdots U_2U_1\ket{0}^{\otimes n},\qquad
+ p(e)=\sum_{x\in\{0,1\}^n}\mathbf{1}[x\models e]\,|\langle x|\psi_G\rangle|^2.
+ \label{eq:semantics}
+\end{equation}
+The readout sums over unspecified wires and evaluates the event probability directly without sampling. The ideal gate set supports universal approximation~\cite{ref24}. The implementation uses finite precision for both storage and arithmetic.
+
+\begin{table}[H]
+\centering\small
+\caption{\textbf{Responsibilities of the four programmed layers.} Instructions and query types select arithmetic forms within the same standard Qwen blocks. Each row describes one layer within a forward call. Executing a gate takes many calls.}
+\label{tab:2}
+\renewcommand{\arraystretch}{1.21}
+\begin{tabularx}{\linewidth}{@{}c >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}X@{}}
+\toprule
+Layer & State evolution and control & Event readout \\
+\midrule
+1 & Gated DeltaNet retains amplitudes, instructions, control state and accumulators. The MLP decodes reads and forms shared gate arithmetic. & The same memory exposes real and imaginary components, event mass $E$ and total mass $T$ to the arithmetic units. \\
+2 & Encodes amplitude and control digits in Gray code and evaluates control conditions. & Forms the Born terms and computes $E(2-T)$ for correction queries. \\
+3 & Checks control and query validity. & Combines Born terms with the accumulator or uses the correction result to form probability-digit candidates. \\
+4 & Passes the encoded digits and control signals to the shared vocabulary head. & Encodes the probability digits in Gray code for the head to emit. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Keyed Writes and Digit Feedback}
+For one head, let $S$ be the recurrent matrix, $k$ a key and $v$ a value. A gated delta update with retention $\alpha_t$ and write strength $\beta_t$ has the form~\cite{ref13}
+\begin{equation}
+ \widetilde S_t=\alpha_t S_{t-1},\qquad
+ S_t=\widetilde S_t+\beta_t k_t\bigl(v_t^{\mathsf T}-k_t^{\mathsf T}\widetilde S_t\bigr).
+\end{equation}
+With unit retention, a one-hot key and unit write strength, the selected row becomes $v_t^{\mathsf T}$ and the other rows retain their values. This idealized update gives the addressing rule. Replicated ports allow simultaneous reads. The compiler also allocates cells to instruction memory, a program counter and accumulators.
+
+\subsection{From Gate Instructions to Embedding Rows}
+\label{app:address}
+Let $p=2j+r$ index a real ($r=0$) or imaginary ($r=1$) output. For each gate and output index $p$, the compiler places a triple $(k,s_1,s_2)$ in the control embedding. The first layer reads $x,y$ from rows $s_1,s_2$ and uses the selected arithmetic form
+\begin{equation}
+ f_0=x,\qquad f_1=(x+y)/\sqrt{2},\qquad f_2=(x-y)/\sqrt{2},\qquad
+ f_3=\mathbf{1}[p=0].
+ \label{eq:forms}
+\end{equation}
+The last form initializes the register. Let $b$ be bit $q$ of $j$, and let $j_0,j_1$ be $j$ with that bit set to zero or one, respectively. For H, the triple is $(1+b,2j_0+r,2j_1+r)$, and for T on the $b=1$ branch it is $(2-r,2j,2j+1)$. X uses $(0,2j_{1-b}+r,0)$, as does CNOT when its control bit is one. Unchanged components use $(0,p,0)$. The copy form ignores its second operand. The embedding also specifies the source bank, the complementary destination bank and the digit being predicted.
+
+\subsection{Fixed-Point Encoding and Normalization}
+\label{sec:normalization}
+For a scalar $z$ we write $I=\operatorname{round}[2^{22}(z+1)]=4096d_{\rm hi}+d_{\rm lo}$. Decoding gives
+\begin{equation}
+ z_{\rm decoded}=\frac{4096d_{\rm hi}+d_{\rm lo}}{2^{22}}-1,\qquad
+ d_{\rm hi},d_{\rm lo}\in\{0,\ldots,4095\}.
+ \label{eq:radix}
+\end{equation}
+The grid spacing is $2^{-22}$. The model emits each digit separately and writes it to memory on feedback. In Figure~\ref{fig:2}, the {\href{https://github.com/xi-zhao/QwenQPU/blob/caae45327b46458163d0840a4c1466e5575a7b4f/research/standard_layers/compact_checkpoint.py}{compiler}} selects $(2,2,3)$ for the real component and $(1,2,3)$ for the imaginary component.
+
+Let $E$ denote the accumulated mass of the selected event and $T$ the total mass, with $T$ denoting a scalar in this subsection. The {\href{https://github.com/xi-zhao/QwenQPU/blob/caae45327b46458163d0840a4c1466e5575a7b4f/research/standard_layers/experiments/compact_normalized_readout.py}{readout implementation}} uses one Newton step for the reciprocal, starting at unity, to compute $\widehat p=E(2-T)$. A pair of SwiGLU terms computes the product through the identity $\operatorname{SiLU}(z)-\operatorname{SiLU}(-z)=z$. The host checks $|T-1|\leq 5\times10^{-4}$. For $0\leq E\leq T$ with $T>0$ in this range,
+\begin{equation}
+ \left|\frac{E}{T}-E(2-T)\right|=\frac{E}{T}(T-1)^2\leq 2.5\times10^{-7}.
+ \label{eq:mass}
+\end{equation}
+This bound compares two formulas applied to the same masses. Errors in estimating the masses can be larger than this bound.
+
+\subsection{Paired Native Outputs Before and After Correction}
+\label{sec:readout-comparison}
+For each of the 96 events in the 48 matched executions, we compared the native uncorrected and corrected outputs against the same independent reference. Correction reduced absolute error for 48 events and increased it for 15. For the remaining 33, errors differed by at most $10^{-12}$. Both variants passed all tasks. Although more events improved than worsened, the correction increased both the mean and the maximum absolute error.
+
+\begin{table}[H]
+\centering
+\small
+\caption{\textbf{Paired native readout errors before and after normalization.} Errors are absolute. The 95th percentile uses linear interpolation. The two events within each task share an execution.}
+\label{tab:readout-comparison}
+\begin{tabular}{@{}lrrrr@{}}
+\toprule
+Readout & Mean error & 95th percentile & Maximum error & Tasks passed \\
+\midrule
+Uncorrected & $5.772\times10^{-7}$ & $1.919\times10^{-6}$ & $3.195\times10^{-6}$ & 48/48 \\
+Corrected & $6.567\times10^{-7}$ & $3.290\times10^{-6}$ & $1.421\times10^{-5}$ & 48/48 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The largest increase occurred for event A of \texttt{nonclifford-q6-g24-s4}. The emitted total mass was 0.99998093 and the squared norm of the stored amplitudes was 0.99999798. This discrepancy drove the error from $2.003\times10^{-6}$ to $1.421\times10^{-5}$.
+
+In a separate diagnostic, we reran the readout on a saved state from a 1,000-gate circuit. The uncorrected error was about $1.21\times10^{-4}$ for the event containing every outcome. After correction, the maximum error across nine comparisons was $1.072\times10^{-5}$. The end-to-end tasks used circuits of 12, 18 or 24 gates.
+
+\setcounter{table}{0}
+\clearpage
+\section{Paired Evaluation and Statistical Methods}
+\label{app:tests}
+
+\subsection{Task Construction and Scoring}
+Each of the nine combinations of 3, 4 or 6 active wires and 12, 18 or 24 gates contributed four non-Clifford circuits. Four additional 18-gate Clifford circuits at each width served as controls. All 48 tasks started in the all-zero state on a fixed six-qubit register with unused wires left at zero. We screened candidates for a connected interaction graph, final-state entanglement and event probabilities in $[0.025,0.975]$. Non-Clifford tasks also required at least one of the two probabilities to differ from every multiple of $1/16$ by more than 0.001. We froze the tasks and protocol before inference.
+
+Each prompt supplies an ordered gate list and indexed bit constraints. The model must translate them into a request, with no circuit synthesis required. Independent NumPy and Qiskit Statevector references agreed to within $6.66\times10^{-16}$ across the 48 tasks and two excluded interface probes. Both probabilities must be accurate to within $5\times10^{-5}$. A request must also specify the correct events and induce the correct ideal final state on the given input. For ideal squared fidelity $F_{\rm req}$, the access-ablation scorer requires $|1-F_{\rm req}|<10^{-10}$, whereas the matched and isolated scorers require $F_{\rm req}\geq1-10^{-10}$. We test the stored state separately.
+
+\subsection{What Is Held Fixed in the Access Comparison?}
+Each task used the same assembled checkpoint and generation seed in both conditions. The system prompt required immediate function use when available and self-contained calculation otherwise. Only the enabled condition exposed the function definition. The function accepts a structured request and returns the native numerical output directly. Both conditions retained the same language weights. We shuffled task order with a fixed seed and alternated which condition ran first across tasks.
+
+The budget of 16,384 predictions per condition per task counted language tokens, function arguments and all numerical predictions without resetting at the handoff. The driver recorded host control tokens separately. The actual prediction counts differed under this common ceiling (Appendix~\ref{app:cost}). Decoding used the non-thinking template with temperature 1, top-$p$ 0.95, top-$k$ 20, presence penalty 1.5 and repetition penalty 1. Each condition had a 3,600\,s time limit with no retries. Identical repeated JSON answers could be consolidated. Incomplete, conflicting, malformed, truncated and timed-out responses counted as failures.
+
+\begin{table}[H]
+\centering
+\small
+\renewcommand{\arraystretch}{1.16}
+\caption{\textbf{Paired task outcomes with QPU access disabled and enabled.} These are the counts behind Figure~\ref{fig:3}. The first two rows partition the task set.}
+\label{tab:3}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{\dimexpr 0.400\linewidth-2\tabcolsep\relax}>{\raggedright\arraybackslash}p{\dimexpr 0.100\linewidth-2\tabcolsep\relax}>{\raggedright\arraybackslash}p{\dimexpr 0.250\linewidth-2\tabcolsep\relax}>{\raggedright\arraybackslash}p{\dimexpr 0.250\linewidth-2\tabcolsep\relax}@{}}
+\toprule
+\textbf{Task family} & \textbf{Tasks} & \textbf{Qwen baseline} & \textbf{QwenQPU} \\
+\midrule
+Non-Clifford primary set & 36 & 2/36, 5.6\% & 36/36, 100\% \\[2pt]
+Clifford controls & 12 & 2/12, 16.7\% & 12/12, 100\% \\[2pt]
+All tasks & 48 & 4/48, 8.3\% & 48/48, 100\% \\[2pt]
+\bottomrule
+\end{tabular}
+\end{table}
+
+All baseline generations terminated with the end-of-sequence token. Of the three unusable answers, two were contradictory and one lacked the requested pair. The post hoc analysis included every task with recorded errors for A and B in both conditions, regardless of correctness.
+
+\clearpage\subsection{Statistical Unit and Paired Estimates}
+\label{app:stats}
+Each task contributes one paired success indicator, with its two requested events evaluated together. For the 48 tasks, the Wilson 95\% confidence intervals for the success rates~\cite{ref27} were 3.29--19.55\% for the disabled condition and 92.59--100\% for QwenQPU. Let $b$ and $c$ count tasks that changed from failure to success and from success to failure, respectively. Conditional on $b+c$, the exact McNemar test uses a binomial distribution with probability $1/2$ under the null~\cite{ref28,ref29}. Overall, $(b,c)=(44,0)$ yields two-sided $p=2(1/2)^{44}=1.1369\times10^{-13}$, and for the non-Clifford set $(b,c)=(34,0)$ yields $p=1.1642\times10^{-10}$.
+
+We computed 97.5\% Clopper--Pearson intervals~\cite{ref30} for the two discordant outcome probabilities. By the Bonferroni inequality, joint coverage is at least 95\%. Subtracting opposite endpoints gives gain intervals of 69.50--98.12 percentage points overall and 67.81--99.53 for non-Clifford circuits. These estimates describe a fixed task family with one generation seed per task.
+
+At widths of 3, 4 and 6 active qubits, the baseline passed 3/16, 0/16 and 1/16 tasks, respectively. QwenQPU passed 16/16 at each width. At 12, 18 and 24 gates, the baseline passed 1/12, 1/12 and 0/12 non-Clifford tasks, respectively, compared with 12/12 in each group for QwenQPU. The maximum absolute probability error with QPU access was $1.421\times10^{-5}$.
+
+\subsection{Sensitivity to the Error Tolerance}
+We rescored the archived errors at four additional tolerances, keeping the denominator and the treatment of unusable answers fixed. Among the 45 paired numerical answers, enabling the QPU reduced the larger event error on 43 tasks. For the two exceptions, both Clifford controls, the baseline error was at most $1.1\times10^{-15}$ and the QPU error was one grid step ($2^{-22}$) to numerical precision.
+
+\begin{table}[H]
+\centering\small
+\caption{\textbf{Tasks meeting both event tolerances out of 48.} The bold column gives the prespecified criterion. Other tolerances are post hoc. No responses were regenerated.}
+\label{tab:tolerance}
+\begin{tabular*}{.96\linewidth}{@{\extracolsep{\fill}}lccccc@{}}
+\toprule
+Condition & $10^{-2}$ & $\mathbf{5\times10^{-5}}$ & $10^{-5}$ & $10^{-6}$ & $10^{-7}$ \\
+\midrule
+Qwen baseline & 4 & \textbf{4} & 4 & 4 & 2\\
+QwenQPU & 48 & \textbf{48} & 46 & 45 & 7\\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+\subsection{Holding the Language Output Fixed}
+\label{sec:matched-methods}
+We generated one new request per task with the same seeds, prompts, decoding settings and checkpoint as in the enabled condition. Both executors received this request and were scored against the same independent reference. All 48 requests matched the specified instructions and events exactly. Each execution thus also served as a test on a known correct input and was counted once.
+
+\clearpage\subsection{Full-State Comparison}
+\label{sec:state-methods}
+After timing, we decoded all 64 complex amplitudes from the active recurrent buffer. For the stored state $\psi$ and a complex128 reference $\phi$, the diagnostics are
+\begin{align}
+ F&=\frac{|\langle\phi|\psi\rangle|^2}{\|\phi\|^2\|\psi\|^2},\qquad
+ \Delta_N=\bigl|\|\psi\|^2-1\bigr|,\label{eq:metrics}\\
+ \epsilon_\infty&=\max_j\left|e^{-i\arg\langle\phi|\psi\rangle}\psi_j-\phi_j\right| .
+\end{align}
+We used the thresholds $F\geq1-10^{-8}$, $\Delta_N\leq5\times10^{-4}$ and $\epsilon_\infty\leq5\times10^{-5}$. The phase alignment removes one global phase while leaving all relative phases intact. A separate calculation normalizes the saved state, sums the requested event masses and compares them with the native digit outputs. Together, these checks separate the request test ($F_{\rm req}$) from evolution ($F$) and readout.
+\begin{figure}[H]
+\centering
+\includegraphics[width=.90\linewidth]{figures/review-controls-and-full-state.pdf}
+\caption{\textbf{Accuracy, latency and the state stored in QwenQPU.} \textbf{a,b}, Paired outcomes and end-to-end times using the same request. \textbf{c,d}, Infidelity and squared-norm drift of the 64 complex amplitudes read from recurrent memory after timing. Points below $10^{-15}$ are drawn at the plotting floor. All tasks used the same register, with three, four or six active wires.}
+\label{fig:matched-state}
+\end{figure}
+
+\setcounter{table}{0}
+\clearpage
+\section{Interference and Phase-Sensitive Checks}
+\label{app:extended}
+
+\subsection{What the Two Demonstrations Establish}
+Two complete-model demonstrations start with written requests and end at the native probability readout. The first applies H, T and H to wire 3 of a six-qubit register, and the second applies H to wire 0 followed by a chain of controlled flips that creates a GHZ state. Each demonstration was run once, outside the 48 paired tasks. Figure~\ref{fig:4} shows the predictions and Table~\ref{tab:4} gives the numerical comparison.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=.86\linewidth]{figures/figure4.pdf}
+\caption{\textbf{Two complete executions outside the benchmark.} \textbf{a}, Analytical Bloch-sphere path for \HTH{} on wire 3, drawn from the ideal gate matrices. \textbf{b}, Six-qubit GHZ circuit. \textbf{c,d}, Hatched bars show independent reference probabilities and blue bars show model outputs. Each demonstration has a single recorded output for each event.}
+\label{fig:4}
+\end{figure}
+
+\begin{table}[H]
+\centering\small
+\caption{\textbf{Native probabilities for the two demonstration circuits.} Each register starts in $\ket{000000}$. The corresponding prompt, submitted request and timing appear in the {\href{https://github.com/xi-zhao/QwenQPU/blob/caae45327b46458163d0840a4c1466e5575a7b4f/evidence/added-layers/completed-demonstrations.json}{demonstration records}}.}
+\label{tab:4}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}llrrr@{}}
+\toprule
+Circuit & Event & QwenQPU & Reference & Absolute error\\
+\midrule
+\HTH{} & $q_3=1$  & 0.1464464664 & 0.1464466094 & $1.43\times10^{-7}$ \\
+\HTH{} & $000000$ & 0.8535535336 & 0.8535533906 & $1.43\times10^{-7}$ \\
+GHZ & $000000$ & 0.5 & 0.5 & $1.11\times10^{-16}$ \\
+GHZ & $111111$ & 0.5 & 0.5 & $1.11\times10^{-16}$ \\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+The coherent GHZ state and an incoherent mixture of the two bit strings both assign probability one half to each reported outcome. These probabilities test the joint readout but cannot distinguish the two states. The amplitude and Pauli checks in Sections~\ref{sec:state-results} and~\ref{sec:later-observables} probe the information missing from this readout.
+
+\subsection{Reading, Changing and Continuing a Stored State}
+The \HTH{} trace on wire 0 in Figure~\ref{fig:later-observables}a,b and the CUDA profile in Figure~\ref{fig:profile} come from the same full-checkpoint run. The record \nolinkurl{profile-cuda-spans.json} stores the real and imaginary arrays after initialization and after each gate, along with the final native output. We evaluated $\arg(\psi_1\psi_0^*)$ and $|\psi_1|^2/\langle\psi|\psi\rangle$ on the two occupied basis states.
+
+For Table~\ref{tab:intervention}, we copied the cache of the one-qubit module after the first H and the native T. Each continuation started from this same state. The write routine rotates $\psi_1$ by zero for the write control and by $\pi$ for the intervention, then updates the digits of both components across the replicated ports. The untouched copy bypasses the write. All three runs preserve the remaining register and control state and use the same final instruction. The resulting difference in readout isolates the effect of the phase edit.
+
+\subsection{An Exact Pair with Identical Basis Probabilities}
+Figure~\ref{fig:later-observables}c,d uses \texttt{nonclifford-q3-g12-s3} and \texttt{nonclifford-q3-g12-s4}. We evaluated the amplitudes in the form $a/(\sqrt{2})^h$, where $a\in\mathbb{Z}[\omega]$, $\omega=e^{i\pi/4}$ and $h$ counts Hadamard gates. The identity $\omega^4=-1$ permits exact integer updates. Among the 48 circuits, two pairs shared an ideal basis distribution at matched width and depth. In the selected pair, every bit string with $q_1=0$ has probability $1/8+\sqrt{2}/16$ and every string with $q_1=1$ has probability $1/8-\sqrt{2}/16$.
+
+For a Pauli product $P$ we computed
+\begin{equation}
+ p_+(P)=\frac{1}{2}\left(1+\frac{\langle\psi|P|\psi\rangle}{\langle\psi|\psi\rangle}\right)
+\end{equation}
+from the saved amplitudes. An independent reference rotated the ideal state to the eigenbasis of each factor and summed the even-parity mass over the measured wires. For $n$ active wires, there are $2n+8\binom{n}{2}$ one- or two-wire products with at least one X or Y, giving 30, 56 and 132 queries per circuit at widths 3, 4 and 6. Sixteen circuits at each width yield 3,488 checks. For the external control we saved the active-wire state in complex128 before evaluating the later queries. The follow-up calculations used no language decoding.
+
+\subsection{Recompiling the Register}
+Each tested capacity used the same 16-head, two-bank allocation, gate set and encoding. We tested \HTH{}, GHZ and reversed CNOT direction, plus three frozen random circuits at each of 8, 24 and 64 gates. Each trajectory contains the initial state and one entry after each gate. Figure~\ref{fig:capacity} shows all nine depth-64 traces. The independent verifier reconstructs the reference at every step. We also checked the address rules and the arithmetic forms in Eq.~\eqref{eq:forms} independently of numerical rounding. We applied each of the $3n+n(n-1)$ gate and wire choices to all $2^{n+1}$ real and imaginary basis inputs. One implementation gathered source components using the triples in Appendix~\ref{app:construction}, while the other distributed each input amplitude according to the gate matrix. They agreed in all 64, 768 and 6,144 cases at $n=2,4,6$, respectively. These checks verify the logical address map. The trajectories test its execution by the numerical layers.
+\begin{figure}[H]
+\centering
+\includegraphics[width=.86\linewidth]{figures/review-capacity-state-trajectories.pdf}
+\caption{\textbf{Per-gate errors after recompiling the register.} Each line tracks the largest phase-aligned amplitude error after each gate of a single 64-gate circuit. Each panel shows three random circuits at the indicated capacity. Values below $10^{-12}$ are plotted at the display floor. These runs exercise the numerical prefix independently of language interpretation.}
+\label{fig:capacity}
+\end{figure}
+
+\setcounter{table}{0}
+\clearpage
+\section{Training Through a Continuous Register Write}
+\label{app:learning}
+
+\subsection{Language Features and Held-Out Commands}
+We paired the inherited language layers with a one-qubit register. Four sentence templates described signed phase rotations. One training instruction reads \emph{Give qubit zero a positive phase shift of 35 degrees.} A corresponding held-out instruction reads \emph{On qubit zero, apply a phase gate of positive 35 degrees.} Two training templates, four magnitudes ($15,35,55,75$ degrees) and two signs yielded 16 training commands. Three 16-command test groups changed the magnitudes to $25,45,65,85$ degrees, switched to the held-out templates or applied both changes.
+
+We cached the 2,560 language coordinates at the final token of each command, subtracted the training mean vector and divided by the training mean of the centered vector norms. A linear head with a bias maps these features to $\hat{\theta}$ in radians. Only this head was trained.
+
+\subsection{Gradient Through the Native Memory Writer}
+We first ran a native H instruction and saved its register. For each predicted angle, the training interface formed $e^{i\hat{\theta}}\psi_1$ from the real and imaginary parts of $\psi_1$. For each of the four real components $r$ of the resulting two amplitudes, we computed
+\begin{equation}
+ I_c=2^{22}(1+r),\qquad
+ d_{\rm hi}=\operatorname{stopgrad}\!\left(\left\lfloor I_c/4096\right\rfloor\right),\qquad
+ d_{\rm lo}=I_c-4096d_{\rm hi}.
+\end{equation}
+The lower digit remains continuous. Sixteen alternating address and digit embeddings pass through the original first-layer input normalization, projections, causal convolution and Gated DeltaNet update of the unpadded prefix. We read the resulting recurrent tensor and form the normalized complex product $u$. For target angle $\theta$, the phase loss is
+\begin{equation}
+ u=\frac{\psi_1\psi_0^*}{|\psi_1\psi_0^*|},\qquad
+ \mathcal{L}_{\rm phase}=1-\Re\{u e^{-i\theta}\}.
+\end{equation}
+For this equal-superposition input, both amplitudes are nonzero. The other losses use a differentiable final H and Born readout or the quadratures of $u$. The training interface supplies the continuous rotation, and gradients pass through the register write to the adapter. Discrete instruction selection and the native digit-token loop remain outside this gradient path.
+
+At three probe angles ($-0.91$, $0.37$ and $0.82$ radians), the derivatives of the sine of the relative phase and of the final probability agreed with $\cos\hat{\theta}$ and $\sin(\hat{\theta})/2$ to within $1.8\times10^{-7}$. On four calibration commands, 12 updates reduced mean angular error from $45.59^\circ$ to $28.72^\circ$. For a separate continuation check, we wrote five rotations to copies of the saved register and resumed the native H and readout instructions. The maximum probability error was $2.45\times10^{-7}$.
+
+\subsection{Supervision and Optimization}
+We compared four targets. Direct phase supervision used the exact sine and cosine of the target angle. For final-Z supervision, we used either the exact probability $p=(1-\cos\theta)/2$ or the empirical frequency from 64 Bernoulli trials with probability $p$. The two-basis control drew 32 samples from each of $(1+\cos\theta)/2$ and $(1+\sin\theta)/2$, corresponding to X and Y before the last H. We used binary cross-entropy for the three probability targets, averaging the loss over the two bases where applicable. Because the exact phase label provides both quadratures without sampling noise, this comparison changes both the information and the loss supplied to the adapter.
+
+For each of the seeds 11, 23, 37, 53 and 71 we ran 120 full-batch Adam updates at a learning rate of 0.006. We initialized head weights and bias from centered normal distributions with standard deviations 0.08 and 0.12. For each sampling condition we drew fresh targets for every prompt at every update. We matched initializations, prompts and sampled targets across the register implementation and an independent PyTorch complex-matrix simulator. The main experiment used the original Qwen memory writer at every optimizer step. A functional copy of the write served as an additional control.
+
+\subsection{Angular Error and Probability Error}
+We measured angular error as the absolute principal value of the angle difference in degrees. At updates 0, 1, 2, 5, 10, 20, 40, 80 and 120 we averaged this error over the 16 commands in each group for each seed. Table~\ref{tab:holdout} reports medians of these per-seed means, and the ranges in Figure~\ref{fig:phase-training} summarize variation across the five initializations on the same commands.
+
+\begin{table}[H]
+\centering\small
+\renewcommand{\arraystretch}{1.10}
+\caption{\textbf{Angular errors after 120 updates. Each entry is the median across five initializations of the mean absolute error on 16 commands.} Each column changes the indicated part of the written command relative to the training set. All values are in degrees.}
+\label{tab:holdout}
+\begin{tabular*}{\linewidth}{@{\extracolsep{\fill}}lrrr@{}}
+\toprule
+Training signal & New angles & New wording & Both new \\
+\midrule
+Intermediate phase & 21.05 & 55.37 & 50.94 \\
+Final Z, 64 shots & 61.03 & 47.06 & 55.80 \\
+Final Z, exact & 60.09 & 46.77 & 56.66 \\
+Intermediate X and Y, 32 shots each & 45.08 & 46.20 & 50.90 \\
+\bottomrule
+\end{tabular*}
+\end{table}
+
+For new angles in familiar wording, phase and sampled final-Z supervision both started at $55.39^\circ$. By step 20 the corresponding errors were $22.11^\circ$ and $63.87^\circ$. At step 120 the angular error was smaller under phase supervision for all five paired seeds. The median absolute probability errors at step 120 were 0.14337 (phase), 0.13120 (sampled Z), 0.13029 (exact Z) and 0.17352 (sampled X and Y). On the joint holdout, no fit reached a mean angular error below $15^\circ$ at a logged step.
+
+The internal and external fits received identical supervision. The largest difference in final mean angular error was $0.00456^\circ$ across four training signals, five seeds and four command groups (including the training commands).
+
+\setcounter{table}{0}
+\section{Computational Cost and Measurement Protocols}
+\label{app:cost}
+
+\subsection{Matched Internal and External Execution}
+We ran the paired benchmark in FP32 on an NVIDIA A100 with 80\,GB of memory and disabled TF32. Both conditions kept the assembled checkpoint on the GPU. Qiskit 2.6.1 ran on the CPU. We used NumPy 2.4.6 and two PyTorch CPU threads. End-to-end latency includes shared language generation, handoff, backend execution and cleanup. It excludes loading, diagnostic extraction, scoring and progress logging. Other jobs shared the GPU. Peak GPU allocation in the external condition includes language generation with the same resident checkpoint.
+
+\begin{table}[H]
+\centering
+\small
+\caption{\textbf{Matched internal and external executors.} Each task used a single shared request. Both arms retained the same checkpoint, so memory measurements refer to this deployment.}
+\label{tab:matched}
+\begin{tabularx}{\linewidth}{@{}Xrr@{}}
+\toprule
+Metric & External Qiskit & Internal QPU \\
+\midrule
+Tasks satisfying all criteria & 48/48 & 48/48 \\
+Median end-to-end latency (s) & 10.44 & 612.83 \\
+End-to-end latency range (s) & 7.95--13.07 & 429.50--811.32 \\
+Median execution latency (s) & 0.001384 & 602.47 \\
+Median peak GPU allocation (GiB) & 34.58 & 35.43 \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Median language generation took 10.29\,s. The ratio of end-to-end medians was 58.70, and the median of within-task ratios was 59.22. The external arm includes a 0.813\,s cold Qiskit import on its first invocation. In a separate replay we ran each frozen request 20 times after warm-up, omitting language generation. We computed the median execution time per task, then took the median across tasks (0.851\,ms).
+
+\subsection{Forward Calls by Execution Phase}
+Under Eq.~\eqref{eq:cost}, two-event readout uses 512 address selections, 512 Born-arithmetic calls, 512 feedback calls, eight flush or reset calls and four normalization calls. At fixed capacity, these 1,548 readout predictions are independent of gate count. We measured elapsed time separately for state evolution and readout.
+
+\begin{table}[H]
+\centering
+\small
+\caption{\textbf{Uninstrumented matched runs.} Times are medians by gate count and exclude state extraction. Separate medians need not sum to the median total.}
+\label{tab:phase-cost}
+\begin{tabular}{@{}rrrrr@{}}
+\toprule
+Gates & Tasks & Native forwards & Evolution (s) & Readout (s) \\
+\midrule
+12 & 12 & 8,231 & 348.09 & 81.22 \\
+18 & 24 & 11,315 & 513.84 & 89.12 \\
+24 & 12 & 14,399 & 695.87 & 94.05 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+We placed CUDA events around the QPU layers, the language layers and the complete forward calls during \HTH{}. Wall time was 160.20\,s with instrumentation and 160.17\,s without it. A separate PyTorch CPU/CUDA profiler waited for 1,024 forward calls, warmed up for two and recorded the next 16. We report event spans separately because CPU and GPU intervals overlap. Whole-device telemetry includes other jobs.
+\begin{figure}[H]
+\centering
+\includegraphics[width=.94\linewidth]{figures/review-instrumented-runtime.pdf}
+\caption{\textbf{GPU time during one \HTH{} execution.} CUDA events span both operations and gaps between launches on the measured stream. These intervals include instrumentation effects. Concurrent CPU and GPU work prevents a direct estimate of host time from the difference between wall and stream times.}
+\label{fig:profile}
+\end{figure}
+
+\subsection{Cost of the Paired Access Comparison}
+\label{app:historical-cost}
+The synchronized timer for the access comparison started after loading and included language generation, numerical execution and progress logging. Peak allocated GPU memory was 38.56\,GB for the disabled baseline and 38.40\,GB for QwenQPU. Even with the same per-task ceiling, QwenQPU made 2.31 times as many predictions in total as the baseline.
+
+\begin{table}[H]
+\centering
+\small
+\renewcommand{\arraystretch}{1.16}
+\caption{\textbf{Resource use with and without QPU access.} Every run contributes to the totals, including failures. Time per correct task is the total divided by the number of successes.}
+\label{tab:5}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{\dimexpr 0.520\linewidth-2\tabcolsep\relax}>{\raggedright\arraybackslash}p{\dimexpr 0.240\linewidth-2\tabcolsep\relax}>{\raggedright\arraybackslash}p{\dimexpr 0.240\linewidth-2\tabcolsep\relax}@{}}
+\toprule
+\textbf{Metric} & \textbf{Qwen baseline} & \textbf{QwenQPU} \\
+\midrule
+Total language predictions & 238,639 & 8,007 \\[2pt]
+Total QPU predictions & 0 & 543,120 \\[2pt]
+Combined predictions & 238,639 & 551,127 \\[2pt]
+Total end-to-end runtime, s & 11,138.90 & 24,974.09 \\[2pt]
+Median task runtime, s & 1.87 & 524.20 \\[2pt]
+Time per correct task, s & 2,784.72 & 520.29 \\[2pt]
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=.86\linewidth]{figures/figure5.pdf}
+\caption{\textbf{Prediction counts and elapsed time with and without QPU access.} \textbf{a}, The three gate counts give the numerical costs in Eq.~\eqref{eq:cost}. The dashed line indicates the 16,384-prediction limit on combined language and numerical predictions. \textbf{b}, Total counts across the 48 tasks, in thousands. \textbf{c}, Per-task time on a logarithmic scale. Horizontal lines mark the medians. Because the baseline produces four correct answers, its median latency reflects mostly unsuccessful runs.}
+\label{fig:5}
+\end{figure}
+
+\subsection{Protocol for Selective Execution on CPU}
+As in the standalone prefix driver, the selective path supplies the recurrent blocks with native empty masks and a zero position index. Both paths retain the input embeddings, output normalization, full vocabulary head and native token selection. We timed the one-qubit model twice per path, reversing the order for the second pair. For the original checkpoint, we warmed both paths, ran the selective path first and then repeated the entire written request with all 36 blocks. Each language decode used the same fixed seed, and timers excluded assembly and post-run state extraction.
+
+The end-to-end timer starts before tokenization and stops at the second decoded probability. We checked the digests of the numerical traces and compared the emitted probabilities and final states. The timing comparison in Table~\ref{tab:selective} uses identical weights and the same CPU for both paths.
+\begin{table}[H]
+\centering\small
+\caption{\textbf{Selective execution on CPU.} The one-qubit row gives medians of two counterbalanced pairs, and the two original-checkpoint rows report a single paired \HTH{} request. Timing excluded model assembly.}
+\label{tab:selective}
+\begin{tabular}{@{}lrrr@{}}
+\toprule
+Workload and timing scope & Full (s) & Selective (s) & Speedup \\
+\midrule
+One-qubit assembly, numerical & 42.06 & 9.14 & $4.60\times$ \\
+Original checkpoint, numerical & 1,439.30 & 303.78 & $4.74\times$ \\
+Original checkpoint, end to end & 1,474.86 & 339.62 & $4.34\times$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\setcounter{table}{0}
+\section{Reproduction and Evidence Records}
+\label{app:reproduce}
+
+\begin{table}[H]
+\centering
+\small
+\renewcommand{\arraystretch}{1.16}
+\caption{\textbf{Reference configuration for the access ablation.} The CPU intervention and adapter tests use the separate one-qubit construction specified in the text.}
+\label{tab:a1}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{\dimexpr 0.290\linewidth-2\tabcolsep\relax}>{\raggedright\arraybackslash}p{\dimexpr 0.710\linewidth-2\tabcolsep\relax}@{}}
+\toprule
+\textbf{Item} & \textbf{Setting} \\
+\midrule
+Language source & Qwen3.5-4B, inherited through a fixed Qwenputer checkpoint \\[2pt]
+Upstream checkpoint & divagr1925/Qwen3.5-4B-Qwenputer \\[2pt]
+Code commit & \texttt{caae4532\allowbreak{}7b464581\allowbreak{}63d0840a\allowbreak{}4c1466e5\allowbreak{}575a7b4f} \\[2pt]
+Upstream revision & \texttt{2d906850\allowbreak{}8f2b680b\allowbreak{}adb7abcd\allowbreak{}ed96fdd1\allowbreak{}07e9ba5d} \\[2pt]
+Standard-layer model & 32 language layers and 4 QPU layers \\[2pt]
+Numerical mode & FP32 with TF32 disabled \\[2pt]
+Software & PyTorch 2.6.0+cu124 and Transformers 5.19.0 \\[2pt]
+Physical compute device & NVIDIA A100 80 GB GPU \\[2pt]
+Simulated register capacity & 6 qubits \\[2pt]
+Evaluation size & 48 tasks, 96 condition records \\[2pt]
+Numerical criterion & Absolute error \ensuremath{\leq}5\ensuremath{\times}10\textsuperscript{-5} for both events \\[2pt]
+Request criterion & Matching events and $|1-F_{\rm req}|<10^{-10}$ on the all-zero input \\[2pt]
+Budget and time limit & 16,384 predictions and 3,600 s per condition \\[2pt]
+\bottomrule
+\end{tabular}
+\end{table}
+
+The four-layer prefix is stored in two FP32 safetensors files whose identifiers come from the {\href{https://github.com/xi-zhao/QwenQPU/blob/caae45327b46458163d0840a4c1466e5575a7b4f/evidence/added-layers/weight-manifest.json}{weight manifest}}. Assembly also requires the language weights in Table~\ref{tab:a1}.
+
+\begin{table}[H]
+\centering
+\small
+\renewcommand{\arraystretch}{1.16}
+\caption{\textbf{QPU prefix files and SHA-256 digests.}}
+\label{tab:a2}
+\begin{tabular}{@{}>{\raggedright\arraybackslash}p{\dimexpr 0.320\linewidth-2\tabcolsep\relax}>{\raggedright\arraybackslash}p{\dimexpr 0.180\linewidth-2\tabcolsep\relax}>{\raggedright\arraybackslash}p{\dimexpr 0.500\linewidth-2\tabcolsep\relax}@{}}
+\toprule
+\textbf{QPU prefix file} & \textbf{Bytes} & \textbf{SHA-256} \\
+\midrule
+\texttt{model-\allowbreak{}00001-\allowbreak{}of-\allowbreak{}00002.\allowbreak{}safetensors} & 985,465,312 & \texttt{d92ff7c2\allowbreak{}7df6b4f0\allowbreak{}c3eb9782\allowbreak{}1652a77f\allowbreak{}b38be34b\allowbreak{}72b272ee\allowbreak{}0d8e53bf\allowbreak{}363f6178} \\[2pt]
+\texttt{model-\allowbreak{}00002-\allowbreak{}of-\allowbreak{}00002.\allowbreak{}safetensors} & 437,023,752 & \texttt{03a3c8ce\allowbreak{}85ba089a\allowbreak{}4ea17aa8\allowbreak{}8b8324e9\allowbreak{}11d67a2c\allowbreak{}0801cc83\allowbreak{}e5300714\allowbreak{}93d27730} \\[2pt]
+\bottomrule
+\end{tabular}
+\end{table}
+
+\noindent The following commands build the prefix and run the demonstrations in Figure~\ref{fig:4} from the pinned repository. They require local upstream weights and new output directories.
+{\small
+\begin{verbatim}
+python research/standard_layers/build_prefix.py --out ./models/qpu-prefix
+python research/standard_layers/demo_repaired_full_model.py \
+  --base ./models/Qwen3.5-4B-Qwenputer \
+  --prefix ./models/qpu-prefix \
+  --out ./reproduced/added-layer-demo
+\end{verbatim}
+}
+The 48-task evaluation uses its own frozen task list and sampling settings. Table~\ref{tab:a1} identifies the implementation, and the supplement includes the tasks in \nolinkurl{anc/isolated/tasks.json}.
+
+\clearpage
+\subsection{Verifying the Paired Records}
+The frozen task list has SHA-256 \texttt{b6d892f5\allowbreak{}441f7b66\allowbreak{}fcc63d3c\allowbreak{}4a194188\allowbreak{}b5b84c41\allowbreak{}0376225a\allowbreak{}e9d779fe\allowbreak{}b01d0759}. The per-condition extract has SHA-256 \texttt{05164354\allowbreak{}2579d3c7\allowbreak{}8719c4db\allowbreak{}2fd6a3d7\allowbreak{}77d5d447\allowbreak{}e6b8accc\allowbreak{}bf6ae2e9\allowbreak{}4c52b9f6}. This extract records absolute errors, scores and prediction counts. The offline checker uses these data for the access comparison. The sealed responses in \nolinkurl{anc/isolated/} belong to the separate isolated run.
+
+The matched-executor and state-diagnostic data use the frozen task list and QPU prefix identities in Table~\ref{tab:a2}. The result manifest identifies 292 files and has SHA-256 \texttt{7b7138bd\allowbreak{}9a56db47\allowbreak{}33511f84\allowbreak{}da98300b\allowbreak{}b64cf32e\allowbreak{}85851ff1\allowbreak{}df6381c9\allowbreak{}3b7429ce}. The Supplementary Data preserve the experiment script, source-tree hashes, and dataset manifests. The language requests and internal-state records supply the inputs for Figure~\ref{fig:later-observables}.
+
+After extracting the \href{https://raw.githubusercontent.com/xi-zhao/OpenQuantum-papers/587f3e6235871c6dcacd5c55565f4ff31e260582/outputs/qwenqpu/supplementary/2026-11-15/QwenQPU-engineering-supplement-20261115.zip}{Supplementary Data}, run its verification program in the extracted directory with a new output path.
+\begin{verbatim}
+python3 reproduce.py --out ./reproduced-check
+\end{verbatim}
+The program verifies the archive and result hashes, reconstructs all 48 final states and all 927 capacity snapshots, and regenerates the readout comparison in Table~\ref{tab:readout-comparison}. The supplementary archive includes both strict and tolerance-based comparison counts. Two errors increased by about $7.77\times10^{-16}$ under strict floating-point comparison. We counted these as ties. The matched study reused 39 construction records and 49 external-replay or summary files. The inheritance manifest lists the records. Each contributes once to its designated analysis.
+
+\subsection{Isolated Inference and Independent Scoring}
+The inference worker ran in a fresh process. For each task it received only input tokens and a seed. Its payload contained the model loader, instruction driver and readout code, excluding the scorer, reference states and previous completions. The worker confirmed that ten quantum packages, including Qiskit and Cirq, were unavailable. A system-call filter blocked outgoing socket connections and sends, and a loopback connection attempt returned a permission error.
+
+After the worker recorded a SHA-256 digest for every answer, a separate process scored the requests and probabilities. The offline checker verifies that the recorded answers match the sealed archive and recomputes each ideal event mass using integer coefficients in $\mathbb{Z}[e^{i\pi/4}]$. The largest absolute error occurred for event A of \texttt{nonclifford-q6-g24-s4}. The isolated run and matched executor study are repeated measurements on the same task set.
+
+\clearpage
+\subsection{Provenance of the Training and Timing Summaries}
+The adapter and CPU experiments use the source and checkpoint identities recorded in \nolinkurl{anc/coupling/reference-inputs/}. The file \nolinkurl{audit-final.json} stores the cache outputs and trace digests, and \nolinkurl{stock-summary.json} holds the learning curves and endpoints for the original memory writer. The reproduction commands distinguish native memory writes, the functional implementation and the external simulator. Checksums in \nolinkurl{raw-archive-receipt.json} identify the summaries and the separate 93-file archive.
+
+\subsection{Code and Data Availability}
+
+\noindent\textbf{Compiler and model.} The {\href{https://github.com/xi-zhao/QwenQPU}{QwenQPU repository}} provides the compiler, assembly code, task interface and paired benchmark. The {\href{https://github.com/xi-zhao/QwenQPU/tree/caae45327b46458163d0840a4c1466e5575a7b4f}{evaluated revision}} contains the implementation in \nolinkurl{research/standard_layers} and the 96 access-ablation records in \nolinkurl{evidence/added-layers}. The model distribution is at \href{https://huggingface.co/xi-zhao/QwenQPU}{\nolinkurl{huggingface.co/xi-zhao/QwenQPU}}. The evaluated checkpoint was assembled in memory from the components in Appendix~\ref{app:reproduce}. The {\href{https://github.com/xi-zhao/QwenQPU/blob/caae45327b46458163d0840a4c1466e5575a7b4f/docs/LICENSES.md}{attribution and licensing statement}} identifies upstream sources.
+
+\medskip
+\noindent\textbf{Numerical results.} The versioned {\href{https://github.com/xi-zhao/OpenQuantum-papers/tree/587f3e6235871c6dcacd5c55565f4ff31e260582/outputs/qwenqpu/supplementary/2026-11-15}{Supplementary Data}} contain the 48 matched requests and the outputs of both executors, along with the complex amplitudes, 36 capacity tests, 927 state snapshots, CUDA traces and verification code. The access comparison, matched executions and isolated run all used the same 48 tasks.
+
+\noindent\textbf{Files included with the manuscript.} The supplement contains three sets of records. The first two can be checked offline using the Python 3.11 standard library or a later version, without loading the model.
+\begin{itemize}
+\setlength{\itemsep}{3pt}
+\item \nolinkurl{anc/checks/} contains paired errors, the saved amplitudes and code to reproduce the numerical comparison and tolerance analysis. It also checks the address rules, full states, phase-sensitive observables and intervention probabilities.
+\item \nolinkurl{anc/isolated/} contains the sealed answers, inference payload, task list, frozen scorer and an independent verifier. The verifier checks each digest and submitted request, then recomputes both event probabilities using exact gate arithmetic.
+\item \nolinkurl{anc/coupling/} contains code for the intervention, adapter training and selective execution, along with verified summaries and plotting data. The README describes how to rerun the experiments from their input checkpoints. A checksum identifies the separate archive of raw training traces.
+\end{itemize}
+
+\noindent To run both offline checks from the supplement directory, use
+\begin{verbatim}
+python3 -B anc/checks/verify.py
+python3 -B anc/isolated/verify.py
+\end{verbatim}
+
+\end{document}
