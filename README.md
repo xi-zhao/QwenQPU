@@ -6,7 +6,7 @@
 
 # QwenQPU: A Large Language Model with an Internal Quantum Processing Unit
 
-Xi Zhao, Jianhong Lv, Xuejun Zhang, Wenjie Wu, Xiangxu Mu, Jingbo Wang, Ximo Wang, Yunlong Yu
+Xi Zhao, Jianhong Lv, Xuejun Zhang, Qisen Wu, Xiangxu Mu, Jingbo Wang, Ximo Wang, Yunlong Yu
 
 We used **weight-space programming (WSP)** to compile a classical quantum circuit simulator into four standard Qwen3.5 layers. Qwen reads the question and submits a circuit. Over successive forward calls, the four layers store complex amplitudes in Gated DeltaNet memory, apply H, X, T and CNOT gates, and return measurement probabilities. The compiler sets the weights of these layers without gradient training.
 
@@ -98,7 +98,7 @@ Paper
 
 ```bibtex
 @misc{zhao2026qwenqpu,
-  author = {Xi Zhao and Jianhong Lv and Xuejun Zhang and Wenjie Wu and Xiangxu Mu and Jingbo Wang and Ximo Wang and Yunlong Yu},
+  author = {Xi Zhao and Jianhong Lv and Xuejun Zhang and Qisen Wu and Xiangxu Mu and Jingbo Wang and Ximo Wang and Yunlong Yu},
   title  = {{QwenQPU}: A Large Language Model with an Internal Quantum Processing Unit},
   year   = {2026},
   note   = {Preprint},

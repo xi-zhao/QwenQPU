@@ -6,7 +6,7 @@
 
 # QwenQPU: A Large Language Model with an Internal Quantum Processing Unit
 
-Xi Zhao, Jianhong Lv, Xuejun Zhang, Wenjie Wu, Xiangxu Mu, Jingbo Wang, Ximo Wang, Yunlong Yu
+Xi Zhao, Jianhong Lv, Xuejun Zhang, Qisen Wu, Xiangxu Mu, Jingbo Wang, Ximo Wang, Yunlong Yu
 
 我们用**权重空间编程（WSP）**把经典量子线路模拟器编进了四个标准 Qwen3.5 层。Qwen 读题并提交线路，四层网络在多次前向传播中用 Gated DeltaNet 的循环状态保存复振幅，执行 H、X、T 和 CNOT 门，再读出测量概率。这四层的权重由编译器直接生成，无需梯度训练。
 
@@ -66,7 +66,7 @@ python research/standard_layers/demo_repaired_full_model.py \
 
 ```bibtex
 @misc{zhao2026qwenqpu,
-  author = {Xi Zhao and Jianhong Lv and Xuejun Zhang and Wenjie Wu and Xiangxu Mu and Jingbo Wang and Ximo Wang and Yunlong Yu},
+  author = {Xi Zhao and Jianhong Lv and Xuejun Zhang and Qisen Wu and Xiangxu Mu and Jingbo Wang and Ximo Wang and Yunlong Yu},
   title  = {{QwenQPU}: A Large Language Model with an Internal Quantum Processing Unit},
   year   = {2026},
   note   = {Preprint},
