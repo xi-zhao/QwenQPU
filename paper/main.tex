@@ -1,3 +1,4 @@
+\pdfoutput=1
 \documentclass{article}
 \usepackage{microtype,graphicx,booktabs,hyperref}
 \newcommand{\theHalgorithm}{\arabic{algorithm}}
@@ -5,12 +6,41 @@
 \usepackage{amsmath,amssymb,array,tabularx,float}
 \newcommand{\ket}[1]{\lvert #1\rangle}
 \newcommand{\HTH}{H--T--H}
+\makeatletter
+\newcommand{\printPreprintNoticeOnly}{%
+  \global\icml@noticeprintedtrue
+  {\let\thefootnote\relax\footnotetext{\hspace*{-\footnotesep}\Notice@String}}%
+}
+\makeatother
+\newcommand{\printTopAffiliations}{%
+  \vskip 0.08in
+  \begin{center}
+  \footnotesize\linespread{1.15}\selectfont
+  \textsuperscript{1}CAS Key Laboratory of Quantum Information, University of Science and Technology of China, Hefei, China\\[1pt]
+  \textsuperscript{2}Beijing Academy of Quantum Information Sciences, Beijing, China\quad
+  \textsuperscript{3}Zhipu AI, Beijing, China\\[1pt]
+  \textsuperscript{4}National Pilot Testing Base for Artificial Intelligence Application (Education Sector -- Basic Education), China\\[1pt]
+  \textsuperscript{5}Beijing Guozhi Chuangke Education Technology Co., Ltd., Beijing, China\quad
+  \textsuperscript{6}OmniCompute Lab, Beijing, China\\[1pt]
+  \textsuperscript{7}School of Physics, Peking University, Beijing 100871, China\\[1pt]
+  \textsuperscript{8}College of Physics and Electronic Engineering, Shanxi University, Taiyuan 030006, China\\[1pt]
+  \textsuperscript{9}Collaborative Innovation Center of Extreme Optics, Shanxi University, Taiyuan 030006, China\\[1pt]
+  \textsuperscript{10}State Key Laboratory of Quantum Optics Technologies and Devices, Shanxi University, Taiyuan 030006, China\\[1pt]
+  \textsuperscript{11}State Key Laboratory of Low Dimensional Quantum Physics, Department of Physics, Tsinghua University, Beijing, China\\[5pt]
+  \textsuperscript{*}Equal contribution.\qquad
+  \textsuperscript{\textdagger}Correspondence to: Yunlong Yu \textless\href{mailto:yuyl18@tsinghua.org.cn}{\nolinkurl{yuyl18@tsinghua.org.cn}}\textgreater.\\[2pt]
+  Code: \href{https://github.com/xi-zhao/QwenQPU}{\nolinkurl{github.com/xi-zhao/QwenQPU}}\qquad
+  Model: \href{https://huggingface.co/xi-zhao/QwenQPU}{\nolinkurl{huggingface.co/xi-zhao/QwenQPU}}
+  \end{center}
+  \vskip 0.16in
+}
 \icmltitlerunning{QwenQPU: A Large Language Model with an Internal Quantum Processing Unit}
 \begin{document}
 \renewcommand{\today}{December 24, 2026}
 \twocolumn[
 \icmltitle{QwenQPU: A Large Language Model with an Internal Quantum Processing Unit}
 \icmlsetsymbol{equal}{*}
+\icmlsetsymbol{corr}{\textdagger}
 \begin{icmlauthorlist}
 \icmlauthor{Xi Zhao}{equal,ustc,baqis}
 \icmlauthor{Jianhong Lv}{equal,zhipu}
@@ -19,28 +49,24 @@
 \icmlauthor{Xiangxu Mu}{pku}
 \icmlauthor{Jingbo Wang}{baqis}
 \icmlauthor{Ximo Wang}{sxu,extreme,skl}
-\icmlauthor{Yunlong Yu}{thu}
+\icmlauthor{Yunlong Yu}{thu,corr}
 \end{icmlauthorlist}
 \icmlaffiliation{ustc}{CAS Key Laboratory of Quantum Information, University of Science and Technology of China, Hefei, China}
+\icmlaffiliation{baqis}{Beijing Academy of Quantum Information Sciences, Beijing, China}
 \icmlaffiliation{zhipu}{Zhipu AI, Beijing, China}
 \icmlaffiliation{pilot}{National Pilot Testing Base for Artificial Intelligence Application (Education Sector -- Basic Education), China}
 \icmlaffiliation{guozhi}{Beijing Guozhi Chuangke Education Technology Co., Ltd., Beijing, China}
 \icmlaffiliation{omni}{OmniCompute Lab, Beijing, China}
 \icmlaffiliation{pku}{School of Physics, Peking University, Beijing 100871, China}
-\icmlaffiliation{baqis}{Beijing Academy of Quantum Information Sciences, Beijing, China}
 \icmlaffiliation{sxu}{College of Physics and Electronic Engineering, Shanxi University, Taiyuan 030006, China}
 \icmlaffiliation{extreme}{Collaborative Innovation Center of Extreme Optics, Shanxi University, Taiyuan 030006, China}
 \icmlaffiliation{skl}{State Key Laboratory of Quantum Optics Technologies and Devices, Shanxi University, Taiyuan 030006, China}
 \icmlaffiliation{thu}{State Key Laboratory of Low Dimensional Quantum Physics, Department of Physics, Tsinghua University, Beijing, China}
-
-\makeatletter
-\expandafter\gdef\csname icmlcorrespondingauthor@text\endcsname{Yunlong Yu}
-\makeatother
-
+\icmlcorrespondingauthor{Yunlong~Yu}{\href{mailto:yuyl18@tsinghua.org.cn}{yuyl18@tsinghua.org.cn}}
 \icmlkeywords{Weight-space programming, quantum circuit simulation, language models}
-\vskip 0.3in
+\printTopAffiliations
 ]
-\printAffiliationsAndNotice{\icmlEqualContribution}
+\printPreprintNoticeOnly
 \begin{abstract}
 We used weight-space programming to build QwenQPU, a language model with a classical quantum circuit simulator encoded in the weights of four standard Qwen layers. Without gradient training, these layers store complex amplitudes in recurrent memory, apply gates and compute event probabilities over successive forward calls. On 48 supplied circuits, the same checkpoint solved 4 tasks with access to the simulator disabled and all 48 with access enabled, at an absolute tolerance of $5\times10^{-5}$ for both requested probabilities. Qiskit also solved all 48 matched requests with lower latency. The compiler specifies where each amplitude resides, allowing us to verify the stored states to a normalized infidelity below $7.1\times10^{-12}$. In a separate one-qubit experiment, reversing the sign of one stored amplitude shifted the output probability from 14.64\% to 85.36\%, as predicted.
 \end{abstract}
